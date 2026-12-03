@@ -1,7 +1,9 @@
 // --- LECTOR DE PULSOS PRU0 ---
-// Muestreo directo, sin deteccion de flancos.
-// Valido cuando el hueco de muestreo (5 ciclos) es MAYOR que el ON del pulso
-// (3 ciclos): ninguna muestra puede caer dos veces en el mismo pulso.
+// Rising edges counter
+
+// ------------- NOTES ------------------
+// Time ON for each channel: 64clocks (320ns)
+// Time OFF for each channel: 64clocks (320ns)
 
 .origin 0
 .entrypoint INIT
@@ -9,11 +11,18 @@
 #include "PRUassLecture.hp"
 
 #define PIN_MASK 0x0F
+#define PIN_CH1 0x01
+#define PIN_CH2 0x02
+#define PIN_CH3 0x04
+#define PIN_CH4 0x08
 
-// r1  = muestras en alto acumuladas
-// r3  = iteraciones restantes (1 muestra por vuelta, 5 ciclos = 25 ns)
+// r3  = iteraciones restantes (1 muestra por vuelta)
 // r12 = muestra actual
+// r2  = muestra anterior, inverted! 1 means the sample was low.
+// r7 = actual result
+// r8 = registro para traspasar valores
 // r14 = destino en shared RAM
+// r20-r23  = individual channels counters
 
 INIT:
     LBCO    r0, CONST_PRUCFG, 4, 4
@@ -21,6 +30,7 @@ INIT:
     SBCO    r0, CONST_PRUCFG, 4, 4
     MOV     r14, 0x10000
 
+    LDI     r4, 0       // sets r4 to 0
     // Configure the programmable pointer register for PRU by setting c24_pointer // related to pru data RAM. Where the commands will be found
     // This will make C24 point to 0x00000000 (PRU data RAM).
     MOV r0, OWN_RAM | OWN_RAMoffset// | OWN_RAMoffset
@@ -36,30 +46,50 @@ CMDLOOP2:// Double verification of host sending start command
     QBEQ    CMDLOOP, r0.b0, 0 // loop until we get an instruction
     SBCO    r4.b0, CONST_PRUDRAM, 0, 1
 
-    LDI     r1, 0
-    MOV     r3, 10000000            // window time = r3 * 25 ns = 0,250 s
-// COUNT_LOOP:                         // 
-//     AND     r12, r31, PIN_MASK      // 1. Selecting just the four first bits of r31 and saving into r12
-//     AND     r7,  r12, r2            // 2. As r2 is inverted, when doing and, just 1 if the previous sample has detected a zero
-//     NOT     r2,  r12                // 3. The actual from the previous becomes now the previous
-//     MIN     r7,  r7, 1              // 4. If r7 register a pulse in channel 4, 3 or 2 will count 8, 5 or 2 respectively. Min compares r7 with 1 and selects the minimum, will be 1 or 0.
-//     ADD     r1,  r1, r7             // 5. Sum 0 o 1
-//     SUB     r3,  r3, 1              // 6. Substracting one to the counter r3
-//     AND     r12, r31, PIN_MASK      // 7. Selecting the following sample
-//     AND     r7,  r12, r2            // 8. And so on
-//     NOT     r2,  r12                // 9
-//     MIN     r7,  r7, 1              // 10
-//     ADD     r1,  r1, r7             // 11
-//     QBNE    COUNT_LOOP, r3, 0       // 12
+    MOV     r3, 2000000            // window time = r3 * 125 ns = 0,250 s. the block has 80 instructions
+    LDI     r20, 0
+    LDI     r21, 0
+    LDI     r22, 0
+    LDI     r23, 0
 
-COUNT_LOOP:                         // 5 instrucciones = 5 ciclos = 25 ns por muestra
-    AND     r12, r31, PIN_MASK      // 1  muestrea los 4 pines
-    MIN     r12, r12, 1             // Whatever high value -> 1. otherwise 0
-    ADD     r1,  r1, r12            // counter
+    AND     r12, r31, PIN_MASK      // La primera muestra en 1 no cuenta.
+    NOT     r2,  r12        //  Si es 1, r2 sera 0 y no contará. valid for 12=0
+
+COUNT_LOOP:     // 25 instructions each iteration
+    AND     r12, r31, PIN_MASK      // reads the 4 pins
+    AND     r7,  r12, r2            // rising edge: first=1 and then=0. only counts if r12 and r2 is 1.
+    NOT     r2,  r12                // Saving the new sample to act in the next loop as the previous
+    
+    AND r8, r7, PIN_CH1         // sumamos solo lo que haya en el canal 1
+    MIN r8, r8, 1               // sumar solo "1"
+    ADD r20, r20, r8
+    LDI    r8, 0
+
+    AND r8, r7, PIN_CH2
+    MIN r8, r8, 1
+    ADD r21, r21, r8
+    LDI    r8, 0
+
+    AND r8, r7, PIN_CH3
+    MIN r8, r8, 1
+    ADD r22, r22, r8
+    LDI    r8, 0
+    
+    AND r8, r7, PIN_CH4
+    MIN r8, r8, 1
+    ADD r23, r23, r8
+    LDI    r8, 0
+
+    NOP     // padding
+    NOP
+    NOP
+    NOP
+
     SUB     r3,  r3, 1              // substraction window
-    QBNE    COUNT_LOOP, r3, 0       // 5
+    QBNE    COUNT_LOOP, r3, 0
 
-    SBBO    r1, r14, 0, 4
+    SBBO    r20, r14, 0, 16         // r20..r23 saved in register r14
+
     MOV     r31.b0, PRU0_ARM_INTERRUPT + 16
     JMP     CMDLOOP
 

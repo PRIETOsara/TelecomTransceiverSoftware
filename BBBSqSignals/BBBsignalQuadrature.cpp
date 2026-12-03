@@ -19,21 +19,22 @@
 #include "QsfpI2c.h"
 // <<< QSFP
 
-#define PRU_ClockPhys_NUM 1    // PRU1
-#define PRU_HandlerSynch_NUM 0 // PRU0
+#define PRU_ClockPhys_NUM 1    // PRU1 (generator)
+#define PRU_HandlerSynch_NUM 0 // PRU0 (reader)
 
-// Memory / PRU defines (kept from your original file)
-#define AM33XX_PRUSS_IRAM_SIZE 8192
-#define AM33XX_PRUSS_DRAM_SIZE 8192
-#define AM33XX_PRUSS_SHAREDRAM_SIZE 12000
+// ---------------- Memory / PRU defines
 
-#define PRU_ADDR   0x4A300000
-#define PRU_LEN    0x80000
+// #define AM33XX_PRUSS_IRAM_SIZE 8192
+// #define AM33XX_PRUSS_DRAM_SIZE 8192
+// #define AM33XX_PRUSS_SHAREDRAM_SIZE 12000
 
-#define DDR_BASEADDR 0x80000000
-#define OFFSET_DDR 0x00001000
-#define SHAREDRAM 0x00010000
-#define OFFSET_SHAREDRAM 0x00000000
+// #define PRU_ADDR   0x4A300000
+// #define PRU_LEN    0x80000
+
+// #define DDR_BASEADDR 0x80000000
+// #define OFFSET_DDR 0x00001000
+// #define SHAREDRAM 0x00010000
+// #define OFFSET_SHAREDRAM 0x00000000
 
 #define PRU0_DATARAM 0x00000000
 #define PRU1_DATARAM 0x00002000
@@ -45,10 +46,13 @@
 #define PRUSS0_PRU1_IRAM 3
 #define PRUSS0_SHARED_DATARAM 4
 
+// ---------------- End Memory / PRU defines
+
 using namespace std;
 
 namespace exploringBBBCKPD {
 
+    // ------------- Global variables 
 // If your header already declares these static members, these definitions match them.
 // Otherwise, these definitions correspond to the members used in the rest of the file.
 void* CKPD::ddrMem = nullptr;
@@ -159,21 +163,22 @@ int CKPD::HandleInterruptSynchPRU() {
     if (ret > 0) {
         // PRU signaled completion
         prussdrv_pru_clear_event(PRU_EVTOUT_0, PRU0_ARM_INTERRUPT);
-        printf("PRU0 Everything OK");
-        // Read result: PRU wrote total pulses into sharedMem_int[0]
-        unsigned int totalPulsos = sharedMem_int[0];
-        /*unsigned int totalPulsosCH1 = sharedMem_int[0];
-        unsigned int totalPulsosCH2 = sharedMem_int[1];        
-        unsigned int totalPulsosCH3 = sharedMem_int[2];
-        unsigned int totalPulsosCH4 = sharedMem_int[3];*/
+        printf("PRU0 Everything OK\n");
+        // Read result: PRU0 wrote r20..r23 into sharedMem_int[0..3]
+        unsigned int ch[4];       // pulses per channel
+        unsigned int total = 0;   // sum of the 4 channels
+        for (int i = 0; i < 4; ++i) {
+            ch[i] = sharedMem_int[i];
+            total += ch[i];
+        }
 
         printf("------------------------------------------------\n");
-        printf("FINAL RESULT (time window):\n");
-        printf(" -> Total pulses: %d\n", totalPulsos);
-        /*printf(" -> Pulsos Totales CH1: %d\n", totalPulsosCH1);
-        printf(" -> Pulsos Totales CH2: %d\n", totalPulsosCH2);
-        printf(" -> Pulsos Totales CH3: %d\n", totalPulsosCH3);
-        printf(" -> Pulsos Totales CH4: %d\n", totalPulsosCH4);*/          
+        printf("FINAL RESULT (0.25 s window):\n");
+        printf(" -> CH1 (P9_31): %u\n", ch[0]);
+        printf(" -> CH2 (P9_29): %u\n", ch[1]);
+        printf(" -> CH3 (P9_30): %u\n", ch[2]);
+        printf(" -> CH4 (P9_28): %u\n", ch[3]);
+        printf(" -> Total pulses: %u\n", total);
         printf("------------------------------------------------\n");
     }
     else {
@@ -187,7 +192,7 @@ int CKPD::HandleInterruptSynchPRU() {
     if (ret > 0) {
         // PRU signaled completion
         prussdrv_pru_clear_event(PRU_EVTOUT_1, PRU1_ARM_INTERRUPT);
-        printf("PRU1 Everything OK");
+        printf("PRU1 Everything OK\n");
     }
     else {
         prussdrv_pru_clear_event(PRU_EVTOUT_1, PRU1_ARM_INTERRUPT);
@@ -196,8 +201,8 @@ int CKPD::HandleInterruptSynchPRU() {
 
     // >>> QSFP: lasers OFF after the measurement window.
     if (g_qsfp_ok){
-        g_qsfp.laser_off();  // TX all 4 lasers disabled
         g_qsfp.detector_off();   // RX all 4 detectors disabled
+        g_qsfp.laser_off();  // TX all 4 lasers disabled
     }
     // <<< QSFP
 
