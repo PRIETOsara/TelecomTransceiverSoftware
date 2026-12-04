@@ -14,6 +14,8 @@ MAP=(
   "P9_16 4 1"
 )
 
+sudo config-pin P8_42 gpio 2>/dev/null || true
+
 ensure_pwm_mode() {
   local pin="$1"
   local mode

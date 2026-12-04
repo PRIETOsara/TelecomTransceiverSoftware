@@ -9,6 +9,7 @@ pins_in=(P9_28 P9_29 P9_30 P9_31)   # PRU0 -> R31
 do_out() { for p in "${pins_out[@]}"; do config-pin "$p" pruout; done; }
 do_in()  { for p in "${pins_in[@]}";  do config-pin "$p" pruin;  done; }
 
+
 case "$mode" in
   all) do_out; do_in ;;
   out) do_out ;;
@@ -41,9 +42,9 @@ i2cset -y 2 0x50 98 0x00       2>/dev/null || true
 # ---- 2. Gain & Squelch (Page 3) -------------------------------------------
 i2cset -y 2 0x50 127 0x03      2>/dev/null || true   # Select Page 3
 
-# TX Gain / Input Equalization (Bytes 234 & 235)
-i2cset -y 2 0x50 234 0x00      2>/dev/null || true
-i2cset -y 2 0x50 235 0x00      2>/dev/null || true
+# TX Gain / Input Equalization (Bytes 234 & 235) (0x44 ON)
+i2cset -y 2 0x50 234 0x33      2>/dev/null || true
+i2cset -y 2 0x50 235 0x33      2>/dev/null || true
 
 # RX Gain / Output Amplitude (Bytes 238 & 239)
 # CHANGE: Use 0x33 (Max valid amplitude for both channels) instead of 0x44
@@ -55,7 +56,7 @@ i2cset -y 2 0x50 87 0x00       2>/dev/null || true   # RX: all 4 lanes set to lo
 i2cset -y 2 0x50 88 0x00       2>/dev/null || true    # TX: all 4 lanes set to lowest rate
 
 # Disable squelch
-i2cset -y 2 0x50 240 0xFF      2>/dev/null || true
+i2cset -y 2 0x50 240 0xFF      2>/dev/null || true    # MUST BE DISABLED
 
 # -----High power class set to consume maximum 3.5 W
 # ---- 3. Back to Page 0 & Enable Lasers / High Power -----------------------
@@ -69,34 +70,34 @@ i2cset -y 2 0x50 86 0x00       2>/dev/null || true   # Enable all 4 TX lasers (0
 i2cset -y 2 0x50 93 0x00       2>/dev/null || true   # High Power Mode ON
 
 # ----- Missing registers ------------
-# ---- PAGE 00h ----
-#i2cset -y 2 0x50 127 0x00     2>/dev/null || true
+#---- PAGE 00h ----
+i2cset -y 2 0x50 127 0x00     2>/dev/null || true
 
 # LPMode / signal configuration
-#i2cset -y 2 0x50 99 0x00      2>/dev/null || true
+i2cset -y 2 0x50 99 0x00      2>/dev/null || true
 
 # Interrupt masks
-#for reg in 100 101 102 103 104; do
-#    i2cset -y 2 0x50 "$reg" 0x00    2>/dev/null || true
-#done
+for reg in 100 101 102 103 104; do
+   i2cset -y 2 0x50 "$reg" 0x00    2>/dev/null || true
+done
 
 # ---- PAGE 03h ----
-#i2cset -y 2 0x50 127 0x03     2>/dev/null || true
+i2cset -y 2 0x50 127 0x03     2>/dev/null || true
 
 # Optional FEC control
 #i2cset -y 2 0x50 230 0x00     2>/dev/null || true
 
 # Tx Forced Squelch
-#i2cset -y 2 0x50 231 0x00     2>/dev/null || true
+i2cset -y 2 0x50 231 0x00     2>/dev/null || true
 
 # Rx Output Emphasis
-#i2cset -y 2 0x50 236 0x3F     2>/dev/null || true
-#i2cset -y 2 0x50 237 0x3F     2>/dev/null || true
+i2cset -y 2 0x50 236 0x3F     2>/dev/null || true
+i2cset -y 2 0x50 237 0x3F     2>/dev/null || true
 
 # Rx Output Disable
-#i2cset -y 2 0x50 241 0x00     2>/dev/null || true
+i2cset -y 2 0x50 241 0x00     2>/dev/null || true
 
 # Return to Page 00h
-#i2cset -y 2 0x50 127 0x00     2>/dev/null || true
+i2cset -y 2 0x50 127 0x00     2>/dev/null || true
 
 

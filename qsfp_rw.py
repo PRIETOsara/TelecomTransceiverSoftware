@@ -33,6 +33,7 @@ HELP = [
     "Commands (lane = 1-4, a list like 1,3, or 'all'):",
     "  txdis|rxdis|txsq|rxsq|txcdr|rxcdr <lane> on|off     e.g. txdis 1 on",
     "  rxamp <lane> 0-3      0=100-400 1=300-600 2=400-800 3=600-1200 mV",
+    "  swreset yes           software reset (Page 00h byte 93 bit 7)",
     "  r <page> <byte>       w <page> <byte> <value>       dump       help",
     "  ESC or Ctrl+C = quit",
 ]
@@ -117,7 +118,9 @@ def u16(data, offset):
     return (data[offset] << 8) | data[offset + 1]
 
 def ascii_field(data, start, length):
-    return ''.join(chr(x) for x in data[start:start+length]).strip()
+    # EEPROM text fields can contain NUL or other non-printable padding.
+    raw = data[start:start+length]
+    return ''.join(chr(x) if 32 <= x <= 126 else ' ' for x in raw).strip()
 
 def parse_lanes(text):
     if text == 'all':
@@ -201,6 +204,16 @@ def run_command(bus, line):
         return set_control(bus, cmd, parse_lanes(a[1]), a[2].lower() == 'on')
     if cmd == 'rxamp':
         return set_rx_amp(bus, parse_lanes(a[1]), int(a[2], 0))
+    if cmd == 'swreset':
+        if len(a) != 2 or a[1].lower() != 'yes':
+            return "Software reset not run. Type: swreset yes"
+        bus.write_byte_data(ADDRESS, PAGE_SELECT, 0)
+        time.sleep(0.01)
+        old = bus.read_byte_data(ADDRESS, 93)
+        new = old | 0x80
+        bus.write_byte_data(ADDRESS, 93, new)
+        time.sleep(2.0)
+        return "Software-reset bit requested (byte 93: 0x%02X -> 0x%02X). Check module status." % (old, new)
     if cmd == 'r':
         page, offset = int(a[1], 0), int(a[2], 0)
         return "page %02Xh byte %d = 0x%02X" % (page, offset, read_page(bus, page, offset, 1)[0])
@@ -217,15 +230,26 @@ def run_command(bus, line):
 
 # ---------------------------------------------------------------- live screen
 def main(screen):
-    bus = smbus.SMBus(BUS)
+    bus = None
+    try:
+        bus = smbus.SMBus(BUS)
+    except Exception as e:
+        # Keep the terminal UI alive even if the adapter is unavailable at startup.
+        startup_error = str(e)
+    else:
+        startup_error = None
     screen.timeout(100)              # check the keyboard every 100 ms
     typed, message, show_help = "", "Type a command and press Enter. ESC = quit.", False
     lines, next_read = [], 0
+    if startup_error:
+        lines = ["I2C unavailable: %s" % startup_error, "Check adapter / module; restart script to reconnect."]
 
     while True:
         # 1) read the module once per second
         if time.time() >= next_read:
             try:
+                if bus is None:
+                    raise IOError("I2C adapter is not open; restart the script after reconnecting")
                 lines = i2c_call(status_lines, bus)
             except IOError as e:
                 lines = ["I2C error: %s  (is the module inserted?)" % e,
@@ -235,10 +259,18 @@ def main(screen):
         # 2) draw the screen
         screen.erase()
         height, width = screen.getmaxyx()
-        for y, text in enumerate((lines + ([""] + HELP if show_help else []))[:height - 3]):
-            screen.addnstr(y, 0, text, width - 1)
-        screen.addnstr(height - 2, 0, message, width - 1, curses.A_BOLD)
-        screen.addnstr(height - 1, 0, "qsfp> " + typed, width - 1)
+        visible_lines = lines + ([""] + HELP if show_help else [])
+        for y, line_text in enumerate(visible_lines[:max(0, height - 3)]):
+            safe_text = ''.join(ch if ch.isprintable() else ' ' for ch in str(line_text))
+            try:
+                screen.addnstr(y, 0, safe_text, max(0, width - 1))
+            except curses.error:
+                pass  # Ignore terminal resize / bottom-right-cell drawing errors.
+        try:
+            screen.addnstr(height - 2, 0, str(message), max(0, width - 1), curses.A_BOLD)
+            screen.addnstr(height - 1, 0, "qsfp> " + typed, max(0, width - 1))
+        except curses.error:
+            pass
         screen.refresh()
 
         # 3) handle the keyboard
@@ -250,6 +282,8 @@ def main(screen):
                 show_help = not show_help
             elif typed.strip():
                 try:
+                    if bus is None:
+                        raise IOError("I2C adapter is not open; restart the script after reconnecting")
                     message = i2c_call(run_command, bus, typed.strip())
                 except (ValueError, IndexError) as e:
                     message = "Bad command (%s). Type 'help'." % e
@@ -263,7 +297,7 @@ def main(screen):
             typed += chr(key)
 
     # Do not block on close if a worker is still stuck in the kernel
-    if _worker is None or not _worker.is_alive():
+    if bus is not None and (_worker is None or not _worker.is_alive()):
         bus.close()
 
 if __name__ == "__main__":
